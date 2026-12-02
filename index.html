@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f5f5ee">
+  <title>羽球場預約</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="top-inner">
+      <a class="brand" href="#" aria-label="羽球場預約首頁">
+        <span class="brand-mark" aria-hidden="true"><i></i></span>
+        <span>羽球場預約</span>
+      </a>
+      <label class="view-switch"><span class="sr-only">切換原型視角</span>
+        <select id="view">
+          <option value="guide">客人視角</option>
+          <option value="owner">老闆視角</option>
+        </select>
+      </label>
+    </div>
+  </header>
+
+  <main id="app" class="shell"></main>
+  <div id="notice" class="notice" role="status" aria-atomic="true"></div>
+  <footer class="footer"><span>羽球場預約</span><span>操作原型 · 測試資料</span></footer>
+</body>
+</html>
