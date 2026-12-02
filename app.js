@@ -14,7 +14,7 @@ const monthFormat = new Intl.DateTimeFormat('zh-TW', { timeZone: 'UTC', year: 'n
 const storageKey = 'badminton-court-prototype-v1';
 const guideStorageKey = 'badminton-court-guide-accepted-v1';
 const defaultContact = { name: '原型球友', phone: '' };
-const sampleRates = { courtHour: 300, shoes: 50, airConditioning: 100 };
+const sampleRates = { courtHour: 300, shoes: 50, coolingHour: 100 };
 const amountFormat = new Intl.NumberFormat('zh-TW');
 const demo = [
   { id: 'demo-1', name: '社區球友團', date: today, start: 17, end: 19, quantity: 2, status: 'confirmed', courts: [1, 2] },
@@ -185,7 +185,7 @@ function bookingPricing() {
   if (!duration || quantity === null || quantity > available) return { available, duration, estimate: null };
   const court = duration * quantity * sampleRates.courtHour;
   const shoes = shoeRental ? sampleRates.shoes : 0;
-  const cooling = airConditioning ? sampleRates.airConditioning : 0;
+  const cooling = airConditioning ? duration * sampleRates.coolingHour : 0;
   return { available, duration, estimate: { court, shoes, cooling, total: court + shoes + cooling } };
 }
 
@@ -193,11 +193,11 @@ function renderFeeEstimate(estimate, duration) {
   const rows = estimate ? [
     ['場租', `${money(sampleRates.courtHour)} × ${duration} 小時 × ${quantity} 面`, money(estimate.court)],
     ...(estimate.shoes ? [['租鞋', '1 雙', money(estimate.shoes)]] : []),
-    ...(estimate.cooling ? [['開冷氣', '1 筆', money(estimate.cooling)]] : []),
+    ...(estimate.cooling ? [['開冷氣', `${money(sampleRates.coolingHour)} × ${duration} 小時`, money(estimate.cooling)]] : []),
   ] : [
     ['場租', '每面每小時', money(sampleRates.courtHour)],
     ['租鞋', '每雙', money(sampleRates.shoes)],
-    ['開冷氣', '每筆', money(sampleRates.airConditioning)],
+    ['開冷氣', '每小時', money(sampleRates.coolingHour)],
   ];
   return `<section class="panel fee-panel" aria-labelledby="fee-title">
     <div class="heading-row"><h2 id="fee-title">費用試算</h2><span class="status">示例費率</span></div>
@@ -356,7 +356,7 @@ function renderCustomer(route, pricing) {
         </div>
         <div class="extras">
           <label><input id="shoe-rental" type="checkbox"${shoeRental ? ' checked' : ''}><span>租鞋 <span class="addon-fee">（+${money(sampleRates.shoes)}）</span></span></label>
-          <label><input id="air-conditioning" type="checkbox"${airConditioning ? ' checked' : ''}><span>開冷氣 <span class="addon-fee">（+${money(sampleRates.airConditioning)}）</span></span></label>
+          <label><input id="air-conditioning" type="checkbox"${airConditioning ? ' checked' : ''}><span>開冷氣 <span class="addon-fee">（+${money(sampleRates.coolingHour)}／小時）</span></span></label>
         </div>
         </section>
         ${renderFeeEstimate(estimate, duration)}
