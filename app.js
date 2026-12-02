@@ -287,11 +287,7 @@ function renderCustomer(route, pricing) {
       </section>`;
   }
 
-  const { available, duration, estimate } = pricing;
-  const valid = Boolean(estimate);
-  const fullDay = dateStatus(date) === 'full';
   const dateStatusLabel = dayStatuses[dateStatus(date)];
-  const bookingHint = fullDay ? '這天已額滿，請改選日期。' : !duration ? '請選擇開始與結束時間。' : !valid ? '請選擇場地面數。' : '送出後會先保留場地，球館確認後預約成立。';
   return `${customerHeader(route)}
     <div class="layout booking-layout">
       <div class="booking-date">
@@ -299,7 +295,15 @@ function renderCustomer(route, pricing) {
         ${renderCalendar()}
         <p class="calendar-notice small">網頁開放預約明天起的場地，預約今天請致電球館。</p>
       </div>
-      <form id="booking-form" class="booking-form" aria-labelledby="booking-title" novalidate>
+      ${renderBookingForm(pricing)}
+    </div>`;
+}
+
+function renderBookingForm({ available, duration, estimate }) {
+  const valid = Boolean(estimate);
+  const fullDay = dateStatus(date) === 'full';
+  const bookingHint = fullDay ? '這天已額滿，請改選日期。' : !duration ? '請選擇開始與結束時間。' : !valid ? '請選擇場地面數。' : '送出後會先保留場地，球館確認後預約成立。';
+  return `<form id="booking-form" class="booking-form" aria-labelledby="booking-title" novalidate>
         <section class="panel" aria-labelledby="booking-title">
         <h2 id="booking-title">時段與面數</h2>
         <div class="booking-fields">
@@ -336,8 +340,10 @@ function renderCustomer(route, pricing) {
             </div>
           </div>
         </div>
-        ${fullDay ? '<p class="muted small hint">這天已額滿，請選其他日期。</p>' : ''}
-        ${available > 0 && quantity === null ? `<p class="error small" role="status">這段時間最多可訂 ${available} 面，請重新選擇面數。</p>` : ''}
+        <div id="booking-field-feedback">
+          ${fullDay ? '<p class="muted small hint">這天已額滿，請選其他日期。</p>' : ''}
+          ${available > 0 && quantity === null ? `<p class="error small" role="status">這段時間最多可訂 ${available} 面，請重新選擇面數。</p>` : ''}
+        </div>
         <p class="muted small hint">場號由球館安排。</p>
         </section>
         <section class="panel" aria-labelledby="contact-title">
@@ -360,7 +366,9 @@ function renderCustomer(route, pricing) {
         </div>
         </section>
         ${renderFeeEstimate(estimate, duration)}
-        ${bookingError ? `<p class="booking-alert" role="alert">${bookingError}</p>` : ''}
+        <div id="booking-alert-slot"${bookingError ? '' : ' hidden'}>
+          ${bookingError ? `<p class="booking-alert" role="alert">${bookingError}</p>` : ''}
+        </div>
         <div class="booking-submit">
           <div class="booking-summary-row">
             <div>
@@ -371,8 +379,7 @@ function renderCustomer(route, pricing) {
           </div>
           <button type="submit" class="action primary-submit" aria-describedby="booking-hint"${valid ? '' : ' disabled'}>送出預約申請</button>
         </div>
-      </form>
-    </div>`;
+      </form>`;
 }
 
 function record(booking, mode = 'customer') {
@@ -573,10 +580,7 @@ function render(focusSelector) {
   const pricing = route === 'booking' ? bookingPricing() : null;
   view.value = owner ? 'owner' : 'guide';
   app.innerHTML = owner ? renderOwner(route) : renderCustomer(route, pricing);
-  if (feeAnnouncement) {
-    const announcement = pricing?.estimate ? `試算合計 ${money(pricing.estimate.total)}` : '';
-    if (feeAnnouncement.textContent !== announcement) feeAnnouncement.textContent = announcement;
-  }
+  announceFee(pricing);
   const dialog = app.querySelector('#reject-dialog');
   if (dialog) {
     dialog.addEventListener('cancel', event => {
@@ -586,6 +590,32 @@ function render(focusSelector) {
     dialog.showModal();
   }
   if (focusSelector) app.querySelector(focusSelector)?.focus({ preventScroll: true });
+}
+
+function announceFee(pricing) {
+  if (!feeAnnouncement) return;
+  const announcement = pricing?.estimate ? `試算合計 ${money(pricing.estimate.total)}` : '';
+  if (feeAnnouncement.textContent !== announcement) feeAnnouncement.textContent = announcement;
+}
+
+function updateBookingControls(changedId) {
+  if (refreshBookingDate()) {
+    render();
+    return;
+  }
+  const form = app.querySelector('#booking-form');
+  const pricing = bookingPricing();
+  const next = document.createElement('template');
+  next.innerHTML = renderBookingForm(pricing);
+
+  // Keep the changed native select mounted while its picker finishes closing.
+  const parts = ['#booking-field-feedback', '#booking-alert-slot', '.fee-panel', '.booking-submit'];
+  if (changedId === 'start-hour') parts.push('#end-hour');
+  if (changedId !== 'court-quantity') parts.push('#court-quantity');
+  for (const selector of parts) {
+    form.querySelector(selector).replaceWith(next.content.querySelector(selector));
+  }
+  announceFee(pricing);
 }
 
 function submitBooking(form) {
@@ -789,9 +819,12 @@ app.addEventListener('change', event => {
   } else if (id === 'owner-date' && value) {
     ownerDate = value;
     editingId = '';
+    render();
+    return;
   } else return;
   if ((id === 'start-hour' || id === 'end-hour') && quantity > availableQuantity()) quantity = null;
-  render(`#${id}`);
+  if (['start-hour', 'end-hour', 'court-quantity'].includes(id)) updateBookingControls(id);
+  else render(`#${id}`);
 });
 
 view.addEventListener('change', () => { location.hash = view.value === 'owner' ? 'owner' : bookingEntry(); });
