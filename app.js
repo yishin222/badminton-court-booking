@@ -21,13 +21,15 @@ const demo = [
   { id: 'demo-2', name: '林小姐', date: today, start: 19, end: 21, quantity: 2, status: 'pending', courts: [] },
   { id: 'demo-3', name: '下班羽球團', date: today, start: 20, end: 21, quantity: 2, status: 'confirmed', courts: [1, 2] },
 ];
-const labels = { pending: '待確認', confirmed: '已確認', rejected: '未受理' };
+const labels = { pending: '待確認', confirmed: '已確認', rejected: '未受理', cancelled: '已取消' };
 const app = document.querySelector('#app');
 const view = document.querySelector('#view');
 const notice = document.querySelector('#notice');
 const feeAnnouncement = document.querySelector('#fee-announcement');
 const stored = load();
 let bookings = stored.bookings;
+let recurringBookings = stored.recurring ?? [];
+let ownerView = 'owner';
 let savedContact = stored.contact;
 let contactName = savedContact.name;
 let contactPhone = savedContact.phone;
@@ -56,7 +58,7 @@ function load() {
   try {
     const value = JSON.parse(localStorage.getItem(storageKey));
     if (Array.isArray(value?.bookings)) {
-      return { bookings: value.bookings, contact: value.contact ?? defaultContact };
+      return { bookings: value.bookings, contact: value.contact ?? defaultContact, recurring: value.recurring };
     }
   } catch {
     // The prototype also works in a browser that blocks local storage.
@@ -64,11 +66,12 @@ function load() {
   return { bookings: demo, contact: defaultContact };
 }
 
-function save(next, contact = savedContact) {
+function save(next, contact = savedContact, recurring = recurringBookings) {
   bookings = next;
+  recurringBookings = recurring;
   savedContact = contact;
   try {
-    localStorage.setItem(storageKey, JSON.stringify({ bookings, contact }));
+    localStorage.setItem(storageKey, JSON.stringify({ bookings, contact, recurring }));
   } catch {
     // Keep the current session usable when browser storage is unavailable.
   }
@@ -152,14 +155,22 @@ function monthDays(firstDay) {
     `${firstDay.slice(0, 8)}${String(index + 1).padStart(2, '0')}`);
 }
 
+function newBookingId(prefix) {
+  return `${prefix}-${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`}`;
+}
+
+function isActiveBooking(booking) {
+  return booking.status === 'confirmed' || booking.status === 'pending';
+}
+
 function remaining(bookingDate, hour) {
   const slot = { date: bookingDate, start: hour, end: hour + 1 };
-  const occupied = bookings.filter(booking => booking.status !== 'rejected' && overlap(booking, slot));
+  const occupied = bookingsOn(bookingDate).filter(booking => isActiveBooking(booking) && overlap(booking, slot));
   return courtNumbers.length - occupied.reduce((total, booking) => total + booking.quantity, 0);
 }
 
 function conflicts(booking, court) {
-  return bookings.some(other => other.id !== booking.id && other.status === 'confirmed'
+  return bookingsOn(booking.date).some(other => other.id !== booking.id && other.status === 'confirmed'
     && overlap(other, booking) && other.courts.includes(court));
 }
 
@@ -390,7 +401,7 @@ function record(booking, mode = 'customer') {
   const extras = [booking.shoeRental && '需租鞋', booking.airConditioning && '需開冷氣'].filter(Boolean);
   return `<article class="record">
     <div class="record-top"><h3>${heading}${owner ? ` · ${booking.quantity} 面` : ''}</h3><span class="status ${booking.status}">${labels[booking.status]}</span></div>
-    <p class="contact-record small">${escapeHtml(booking.name)}${booking.phone ? ` · <a href="tel:${escapeHtml(booking.phone)}">${escapeHtml(booking.phone)}</a>` : ''}</p>
+    <p class="contact-record small">${escapeHtml(booking.name)}${booking.seriesId ? ' · 球團固定借場' : ''}${booking.phone ? ` · <a href="tel:${escapeHtml(booking.phone)}">${escapeHtml(booking.phone)}</a>` : ''}</p>
     ${!owner || extras.length ? `<p class="small muted">${[!owner && `${booking.quantity} 面`, ...extras].filter(Boolean).join(' · ')}</p>` : ''}
     ${booking.status === 'pending' && !owner ? '<p class="small muted">已保留場地，等待球館確認</p>' : ''}
     ${booking.status === 'confirmed' && owner ? `<p class="small muted">${assigned ? booking.courts.map(court => `${court} 號場`).join('、') : '尚未分配場號'}</p>` : ''}
@@ -398,6 +409,7 @@ function record(booking, mode = 'customer') {
       <button type="button" class="action secondary reject" data-reject="${booking.id}">拒絕申請</button>
       <button type="button" class="action" data-confirm="${booking.id}">確認預約</button>
     </div>` : ''}
+    ${mode === 'history' ? recurringActions(booking) : ''}
     ${mode === 'courts' ? `<div class="record-actions court-actions">
       <button type="button" class="action${assigned ? ' secondary' : ''}" data-edit="${booking.id}">${assigned ? '調整場號' : '分配場號'}</button>
     </div>` : ''}
@@ -446,7 +458,7 @@ function rejectDialog(booking) {
 function renderOwnerWeek() {
   const first = startOfWeek(ownerWeekDate);
   const last = shiftDay(first, 6);
-  const active = bookings.filter(booking => booking.status !== 'rejected' && booking.date >= first && booking.date <= last);
+  const active = Array.from({ length: 7 }, (_, index) => bookingsOn(shiftDay(first, index))).flat().filter(isActiveBooking);
   const selected = active.filter(booking => booking.date === ownerWeekDate).sort((a, b) => a.start - b.start);
   const range = `${dateFormat.format(day(first))}–${dateFormat.format(day(last))}`;
   return `<section class="panel owner-week" aria-labelledby="owner-week-title">
@@ -472,7 +484,7 @@ function renderOwnerWeek() {
       <div class="heading-row"><h3>${shortDate(ownerWeekDate)} · ${selected.length} 筆</h3><button type="button" class="week-details" data-open-week-day>查看這天</button></div>
       ${selected.length ? `<ul class="week-bookings">${selected.slice(0, 3).map(booking => `<li>
         <span class="week-time">${span(booking.start, booking.end)}</span>
-        <span class="week-customer">${escapeHtml(booking.name)} · ${booking.quantity} 面</span>
+        <span class="week-customer">${escapeHtml(booking.name)} · ${booking.quantity} 面${booking.seriesId ? ' · 球團固定借場' : ''}</span>
         <span class="status ${booking.status}">${labels[booking.status]}</span>
       </li>`).join('')}</ul>` : '<p class="small muted">這天沒有有效預約。</p>'}
       ${selected.length > 3 ? `<p class="small muted hint">另有 ${selected.length - 3} 筆</p>` : ''}
@@ -482,13 +494,14 @@ function renderOwnerWeek() {
 
 function renderOwnerDashboard() {
   const pending = bookings.filter(booking => booking.status === 'pending').length;
-  const todaysBookings = bookings.filter(booking => booking.date === today);
+  const todaysBookings = bookingsOn(today);
   const confirmed = todaysBookings.filter(booking => booking.status === 'confirmed');
   const unassigned = confirmed.filter(booking => !booking.courts.length).length;
   const tasks = [
     { route: 'owner-requests', title: '處理預約', detail: '確認或拒絕客人的申請', count: pending },
     { route: 'owner-courts', title: '安排場地', detail: '分配場號、查看場地排程', status: unassigned ? `今天 ${unassigned} 筆待排場` : confirmed.length ? '今天已排完' : '今天無已確認預約', attention: unassigned > 0 },
     { route: 'owner-bookings', title: '查看預約', detail: '依日期查看預約紀錄與聯絡資料', status: `今天 ${todaysBookings.length} 筆` },
+    { route: 'owner-recurring', title: '球團固定借場', detail: '新增每週借場、取消或調整場次' },
   ];
   return `<header class="owner-head heading-row owner-dashboard-heading"><h1>球館管理</h1><span class="muted small">${dateLabel(today)}</span></header>
     ${renderOwnerWeek()}
@@ -497,7 +510,7 @@ function renderOwnerDashboard() {
         <h2>${task.title}</h2><p class="muted small">${task.detail}</p>
         ${task.count !== undefined ? `<span class="task-count${task.count ? ' active' : ''}" aria-hidden="true">${task.count}</span>
           <span class="sr-only">${task.count ? `${task.count} 筆待確認` : '目前無待確認'}</span>` :
-          `<span class="status${task.attention ? ' pending' : ''}">${task.status}</span>`}
+          task.status ? `<span class="status${task.attention ? ' pending' : ''}">${task.status}</span>` : ''}
       </a>`).join('')}
     </nav>`;
 }
@@ -527,6 +540,7 @@ function renderSchedule(confirmed) {
 
 function renderOwner(route) {
   if (route === 'owner') return renderOwnerDashboard();
+  if (route === 'owner-recurring') return renderRecurring();
   if (route === 'owner-requests') {
     const pending = bookings.filter(booking => booking.status === 'pending')
       .sort((a, b) => a.date.localeCompare(b.date) || a.start - b.start);
@@ -538,7 +552,7 @@ function renderOwner(route) {
       </section>${rejecting ? rejectDialog(rejecting) : ''}`;
   }
 
-  const dayBookings = bookings.filter(booking => booking.date === ownerDate).sort((a, b) => a.start - b.start);
+  const dayBookings = bookingsOn(ownerDate).sort((a, b) => a.start - b.start);
   if (route === 'owner-bookings') {
     return `${renderOwnerHeader('查看預約', true)}
       <section class="owner-layout" aria-labelledby="owner-bookings-title">
@@ -569,8 +583,8 @@ function bookingEntry() {
 }
 
 function routeName() {
-  const route = location.hash.slice(1);
-  return ['owner', 'owner-requests', 'owner-courts', 'owner-bookings', 'mine', 'guide'].includes(route) ? route : bookingEntry();
+  const route = location.hash.slice(1).split('?')[0];
+  return ['owner', 'owner-requests', 'owner-courts', 'owner-bookings', 'owner-recurring', 'mine', 'guide'].includes(route) ? route : bookingEntry();
 }
 
 function render(focusSelector) {
@@ -578,7 +592,7 @@ function render(focusSelector) {
   if (route === 'booking') refreshBookingDate();
   const owner = route.startsWith('owner');
   const pricing = route === 'booking' ? bookingPricing() : null;
-  view.value = owner ? 'owner' : 'guide';
+  view.value = owner ? ownerView : 'guide';
   app.innerHTML = owner ? renderOwner(route) : renderCustomer(route, pricing);
   announceFee(pricing);
   const dialog = app.querySelector('#reject-dialog');
@@ -652,7 +666,7 @@ function submitBooking(form) {
     return;
   }
   save([...bookings, {
-    id: `request-${Date.now()}`, name, phone, mine: true, date,
+    id: newBookingId('request'), name, phone, mine: true, date,
     start: startHour, end: endHour, quantity, status: 'pending', courts: [],
     shoeRental, airConditioning,
   }], { name, phone });
@@ -688,7 +702,7 @@ function cancelRejection() {
 }
 
 function editCourts(id) {
-  const booking = bookings.find(item => item.id === id);
+  const booking = bookingsOn(ownerDate).find(item => item.id === id);
   if (booking?.status !== 'confirmed') return;
   editingId = id;
   draftCourts = [...booking.courts];
@@ -697,7 +711,7 @@ function editCourts(id) {
 }
 
 function toggleCourt(court) {
-  const booking = bookings.find(item => item.id === editingId);
+  const booking = bookingsOn(ownerDate).find(item => item.id === editingId);
   if (!booking || conflicts(booking, court)) return;
   courtEditError = '';
   dropConflictingCourts(booking);
@@ -719,24 +733,37 @@ function dropConflictingCourts(booking) {
 }
 
 function saveCourts(id) {
-  const booking = bookings.find(item => item.id === id);
+  const booking = bookingsOn(ownerDate).find(item => item.id === id);
   if (booking?.status !== 'confirmed' || editingId !== id || draftCourts.length !== booking.quantity) return;
   if (dropConflictingCourts(booking)) {
     render('.court-choice:not(:disabled)');
     return;
   }
   const courts = [...draftCourts].sort((a, b) => a - b);
-  save(bookings.map(item => item.id === id ? { ...item, courts } : item));
+  if (booking.seriesId) {
+    save(bookings, savedContact, recurringBookings.map(series => series.id === booking.seriesId
+      ? { ...series, courts: { ...series.courts, [booking.date]: courts } } : series));
+  } else save(bookings.map(item => item.id === id ? { ...item, courts } : item));
   editingId = '';
   render(`[data-edit="${id}"]`);
   notify('場號已儲存。');
 }
 
 app.addEventListener('click', event => {
+  const seriesCard = event.target.closest('[data-recurring-list-item]');
+  if (seriesCard) {
+    recurringListScroll = window.scrollY;
+    recurringListItem = seriesCard.dataset.recurringListItem;
+  }
   const button = event.target.closest('button');
   if (!button || button.disabled) return;
   const { day: pickedDay, monthShift, startBooking, confirm, reject, edit, court, saveCourts: saveId, stopEdit } = button.dataset;
   const { weekDay, weekShift, openWeekDay, ownerDayShift, cancelReject, confirmReject } = button.dataset;
+  if (['recurringApplyCancel', 'recurringStop'].some(key => key in button.dataset)) {
+    withLatestBookings(() => handleRecurringClick(button));
+    return;
+  }
+  if (handleRecurringClick(button)) return;
   if (pickedDay) {
     refreshBookingDate();
     if (pickedDay >= earliestBookingDate && pickedDay !== date) {
@@ -773,15 +800,15 @@ app.addEventListener('click', event => {
       render();
       window.scrollTo(0, 0);
     } else location.hash = 'booking';
-  } else if (confirm) changeStatus(confirm, 'confirmed');
+  } else if (confirm) withLatestBookings(() => changeStatus(confirm, 'confirmed'));
   else if (reject) {
     rejectingId = reject;
     render();
   } else if (cancelReject !== undefined) cancelRejection();
-  else if (confirmReject && confirmReject === rejectingId) changeStatus(confirmReject, 'rejected');
+  else if (confirmReject && confirmReject === rejectingId) withLatestBookings(() => changeStatus(confirmReject, 'rejected'));
   else if (edit) editCourts(edit);
   else if (court) toggleCourt(Number(court));
-  else if (saveId) saveCourts(saveId);
+  else if (saveId) withLatestBookings(() => saveCourts(saveId));
   else if (stopEdit !== undefined) {
     const id = editingId;
     editingId = '';
@@ -791,14 +818,25 @@ app.addEventListener('click', event => {
 
 app.addEventListener('input', event => {
   const { id, value } = event.target;
+  const recurringForm = event.target.form;
+  const summary = app.querySelector('#recurring-summary');
+  if (recurringForm?.id === 'recurring-form' && summary) {
+    summary.innerHTML = recurringSummary(readRecurringForm(recurringForm));
+  }
   if (id === 'contact-name') contactName = value;
   else if (id === 'contact-phone') contactPhone = value;
 });
 
 app.addEventListener('submit', event => {
-  if (event.target.id !== 'booking-form') return;
+  const form = event.target;
+  if (form.id !== 'booking-form' && form.id !== 'recurring-form') return;
   event.preventDefault();
-  submitBooking(event.target);
+  withLatestBookings(() => {
+    if (form.isConnected) {
+      if (form.id === 'booking-form') submitBooking(form);
+      else submitRecurring(form);
+    }
+  });
 });
 
 app.addEventListener('change', event => {
@@ -827,23 +865,64 @@ app.addEventListener('change', event => {
   else render(`#${id}`);
 });
 
-view.addEventListener('change', () => { location.hash = view.value === 'owner' ? 'owner' : bookingEntry(); });
-window.addEventListener('hashchange', () => {
+view.addEventListener('change', () => {
+  if (view.value.startsWith('owner')) {
+    ownerView = view.value;
+    if (!routeName().startsWith('owner')) location.hash = 'owner';
+  } else location.hash = bookingEntry();
+});
+window.addEventListener('hashchange', event => {
   editingId = '';
   rejectingId = '';
-  if (routeName() !== 'mine') bookingJustSubmitted = false;
-  render();
-  window.scrollTo(0, 0);
+  const route = routeName();
+  const recurringParams = recurringLocation();
+  const returningToList = route === 'owner-recurring' && !recurringParams.has('series')
+    && new URL(event.oldURL).hash.startsWith('#owner-recurring?series=');
+  if (route !== 'mine') bookingJustSubmitted = false;
+  if (route !== 'owner-recurring' || new URL(event.oldURL).hash.startsWith('#owner-recurring')) {
+    recurringDraft = null;
+    recurringPreview = null;
+  }
+  if (route !== 'owner-recurring' || recurringCancellation?.id !== recurringParams.get('series')
+    || recurringCancellation?.date !== recurringParams.get('date')) recurringCancellation = null;
+  if (route !== 'owner-recurring') {
+    recurringListScroll = 0;
+    recurringListItem = '';
+  }
+  const focus = returningToList && recurringListItem ? `[data-recurring-list-item="${CSS.escape(recurringListItem)}"]`
+    : recurringDraft ? '#recurring-name'
+    : recurringCancellation ? '[data-recurring-apply-cancel]'
+    : route === 'owner-recurring' ? '#recurring-occurrence-title, #recurring-detail-title, #recurring-list-title' : undefined;
+  render(focus);
+  window.scrollTo(0, returningToList ? recurringListScroll : 0);
 });
-window.addEventListener('storage', event => {
-  if (event.key !== storageKey || !event.newValue) return;
+function refreshStoredBookings(value) {
   try {
-    const updated = JSON.parse(event.newValue);
-    if (Array.isArray(updated?.bookings)) bookings = updated.bookings;
-    if (updated?.contact) savedContact = updated.contact;
+    const updated = JSON.parse(value ?? localStorage.getItem(storageKey));
+    if (Array.isArray(updated?.bookings)) {
+      bookings = updated.bookings;
+      recurringBookings = updated.recurring ?? [];
+      savedContact = updated.contact ?? savedContact;
+    }
   } catch {
     // Keep the most recent valid data in this tab.
   }
+}
+
+function withLatestBookings(action) {
+  const update = () => {
+    refreshStoredBookings();
+    action();
+  };
+  if (navigator.locks) navigator.locks.request(storageKey, update).catch(() => notify('暫時無法儲存，請再試一次。'));
+  else update();
+}
+
+window.addEventListener('storage', event => {
+  if (event.key !== storageKey || !event.newValue) return;
+  refreshStoredBookings(event.newValue);
+  const route = routeName();
+  if (route.startsWith('owner') && !recurringDraft && !editingId && !rejectingId) render();
 });
 if (window.visualViewport) {
   window.visualViewport.addEventListener('resize', () => {
